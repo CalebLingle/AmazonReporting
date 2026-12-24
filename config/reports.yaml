@@ -1,0 +1,106 @@
+# Report registry.
+#
+# ============================================================================
+#  THIS IS THE ONLY FILE YOU NEED TO EDIT WHEN THE REAL CSV ARRIVES.
+#  No Python module names a CSV column. Every `source:` value below is a
+#  PLACEHOLDER guess at a Sellerboard header and must be replaced with the
+#  exact header text from a real export, including capitalisation and spaces.
+#  Run `amzreport inspect <path-to-sample.csv>` to print the real headers.
+# ============================================================================
+#
+# Field reference
+#   url_env      name of the environment variable holding the report URL.
+#                Never put the URL itself in this file — it is a bearer
+#                credential and this file is committed.
+#   encoding     utf-8-sig handles a BOM, which spreadsheet exports often have.
+#                Amazon's own flat files are usually cp1252 — not this one.
+#   key          columns forming the natural key. Rows are upserted on this,
+#                never appended; the newest snapshot wins. Getting this wrong
+#                is the single most damaging mistake available here.
+#   columns      canonical_name: { source: "<CSV header>", type: ... }
+#                types: date | int | money | percent | str
+#   sheet.tab    destination tab. It is cleared and rewritten every run, so it
+#                must contain nothing a human edits.
+
+reports:
+  dashboard_by_day:
+    name: "Dashboard by day"
+    url_env: SELLERBOARD_URL_DASHBOARD_BY_DAY
+    encoding: utf-8-sig
+    delimiter: ","
+    key: [date]
+
+    # ---- PLACEHOLDERS: replace `source` values from a real export ----------
+    columns:
+      date:
+        source: "Date"
+        type: date
+        date_format: "%Y-%m-%d"
+      units:
+        source: "Units"
+        type: int
+      sales:
+        source: "Sales"
+        type: money
+      promo:
+        source: "Promo"
+        type: money
+      refunds:
+        source: "Refunds"
+        type: money
+      amazon_fees:
+        source: "Amazon fees"
+        type: money
+      cogs:
+        source: "Cost of goods"
+        type: money
+      ad_cost:
+        source: "Advertising cost"
+        type: money
+      net_profit:
+        source: "Net profit"
+        type: money
+      margin:
+        source: "Margin"
+        type: percent
+    # -----------------------------------------------------------------------
+
+    sheet:
+      tab: "SB Dashboard by Day"
+      order_by: [date]
+      descending: false
+
+  # Not yet automated in Sellerboard. Left here to show the shape of a
+  # second report at a different grain — note the two-column key.
+  # Remove `enabled: false` once the report exists and its URL is set.
+  product_dashboard:
+    name: "Product dashboard (per ASIN)"
+    enabled: false
+    url_env: SELLERBOARD_URL_PRODUCT_DASHBOARD
+    encoding: utf-8-sig
+    delimiter: ","
+    key: [date, asin]
+    columns:
+      date:
+        source: "Date"
+        type: date
+        date_format: "%Y-%m-%d"
+      asin:
+        source: "ASIN"
+        type: str
+      sku:
+        source: "SKU"
+        type: str
+      units:
+        source: "Units"
+        type: int
+      sales:
+        source: "Sales"
+        type: money
+      net_profit:
+        source: "Net profit"
+        type: money
+    sheet:
+      tab: "SB Product Dashboard"
+      order_by: [date, asin]
+      descending: false

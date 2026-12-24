@@ -138,7 +138,7 @@ all of P2. Roughly an hour to file.
   provider (not exposed by SP-API at all); account health is only partly exposed
 - **SP-API direct path** behind the same dataset abstraction, so report definitions don't change
   when the backing source swaps. This also removes the third-party dependency described below.
-- The dashboard / web view, as a possible product direction
+- The dashboard / web view, as a possible product direction — designed in [P3-CLIENT-APP.md](P3-CLIENT-APP.md)
 - Multi-account (private-app ceiling is 10 seller accounts)
 
 ---
