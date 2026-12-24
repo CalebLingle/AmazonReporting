@@ -1,7 +1,15 @@
 # Amazon Reporting Platform — Architecture
 
-> Status: initial high-level design. Report specifications are pending and will be added in a
-> companion document. Nothing here is implemented yet.
+> **Status: the Phasing section below is superseded. Read [V0-PLAN.md](V0-PLAN.md) first.**
+>
+> This document assumes SP-API as the first data source, with settlement reports as the opening
+> vertical slice. That is no longer the plan: v0 pulls from **Sellerboard** instead and writes
+> into a **Google Sheet**, which is faster to stand up and sidesteps Amazon's developer-registration
+> latency. V0-PLAN.md holds the current approach and the P0–P2 task breakdown.
+>
+> What is still current here: the compliance analysis (PII tiers, the 10-account private-app
+> ceiling), the layered data model, the dataset abstraction, and the SP-API notes — SP-API remains
+> the eventual foundation, just not the starting point. Nothing is implemented yet.
 
 ## Context
 
@@ -196,6 +204,11 @@ amazon-reporting/
 ---
 
 ## Phasing
+
+> **Superseded by [V0-PLAN.md](V0-PLAN.md).** The phase order below assumes SP-API first. Phase 0
+> (developer registration) is still worth starting now for its lead time, but it no longer blocks
+> the first deliverable — v0 goes through Sellerboard. Phases 1–6 describe the eventual SP-API
+> build, not the current next step.
 
 **Phase 0 — Access (start immediately; human-latency, blocks everything)**
 Register as a private SP-API developer in Seller Central → Apps and Services → Develop Apps.
