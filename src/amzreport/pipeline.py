@@ -11,8 +11,10 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from .alerts import Notifier, heartbeat, notify
 from .config import Registry, Report
 from .fetch import fetch
+from .health import Health, ReportHealth, assess
 from .merge import find_gaps, rebuild
 from .sheets import Writer
 from .storage import SnapshotStore, new_stamp
@@ -31,6 +33,7 @@ class ReportOutcome:
     gaps: list = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     error: str | None = None
+    health: ReportHealth | None = None
 
 
 @dataclass
@@ -44,6 +47,10 @@ class RunOutcome:
     @property
     def failures(self) -> list[ReportOutcome]:
         return [r for r in self.results if not r.ok]
+
+    @property
+    def health(self) -> Health:
+        return Health([r.health for r in self.results if r.health is not None])
 
 
 def run_report(
@@ -62,6 +69,7 @@ def run_report(
     re-publish after fixing a mapping without consuming a fetch.
     """
     outcome = ReportOutcome(report_id=report.id, ok=False)
+    rows: list[dict[str, Any]] = []
     try:
         if not skip_fetch:
             data = fetch(report.url())
@@ -72,6 +80,7 @@ def run_report(
             log.info("%s: skipping fetch, rebuilding from stored snapshots", report.id)
 
         merged = rebuild(report, store, strict=strict)
+        rows = merged.rows
         outcome.rows = merged.rows_final
         outcome.superseded = merged.rows_superseded
         outcome.skipped = merged.skipped
@@ -106,6 +115,14 @@ def run_report(
     except Exception as exc:  # one bad report must not abort the rest
         outcome.error = f"{type(exc).__name__}: {exc}"
         log.error("%s: FAILED — %s", report.id, outcome.error)
+
+    # Assessed whether the run succeeded or not: a failed run still needs its
+    # staleness and gap countdown reported, and those are what say how urgent
+    # the failure is. `rows` is empty if the rebuild never got that far.
+    try:
+        outcome.health = assess(report, store, rows, error=outcome.error)
+    except Exception as exc:
+        log.warning("%s: could not assess health — %s", report.id, exc)
     return outcome
 
 
@@ -118,6 +135,8 @@ def run(
     skip_fetch: bool = False,
     publish: bool = True,
     strict: bool = True,
+    alert: bool = True,
+    notifier: "Notifier | None" = None,
 ) -> RunOutcome:
     reports = (registry.get(only),) if only else registry.enabled()
     if not reports:
@@ -127,6 +146,15 @@ def run(
         outcome.results.append(
             run_report(report, store, writer, skip_fetch=skip_fetch, publish=publish, strict=strict)
         )
+
+    if alert:
+        health = outcome.health
+        if notify(health, notifier):
+            log.info("alert sent (%s)", health.severity)
+        # Heartbeat only on a clean run. Letting it fire on failure would tell
+        # the dead-man's-switch everything is fine while it is not.
+        heartbeat(ok=outcome.ok and health.ok)
+
     return outcome
 
 

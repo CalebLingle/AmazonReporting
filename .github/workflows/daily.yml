@@ -1,0 +1,106 @@
+name: Daily report sync
+
+# Chosen over Lambda for v0 (see docs/V0-PLAN.md): no IAM, packaging or deploy
+# step, and the pipeline moves to Lambda unchanged if multi-client ever makes
+# event triggering worthwhile.
+on:
+  schedule:
+    # 13:00 UTC. PLACEHOLDER — this must land AFTER Sellerboard generates the
+    # daily file, which is P0 question 2 in docs/V0-PLAN.md and still
+    # unconfirmed. Too early and every run quietly pulls yesterday's data.
+    # GitHub's scheduler is best-effort and can fire late under load; the 7-day
+    # window absorbs that, and the health check catches it if it persists.
+    - cron: "0 13 * * *"
+  workflow_dispatch:
+    inputs:
+      skip_fetch:
+        description: "Rebuild from stored snapshots without fetching"
+        type: boolean
+        default: false
+
+concurrency:
+  # Never let two runs write the sheet at once. Don't cancel an in-flight run:
+  # it may already be mid-publish.
+  group: report-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write   # AWS OIDC; harmless if S3 is not in use
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - run: uv sync --all-extras
+
+      # Skipped automatically when AWS_ROLE_ARN is not set, i.e. when snapshots
+      # stay on local disk rather than S3.
+      - name: Configure AWS credentials
+        if: vars.AWS_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Write service-account key
+        env:
+          GOOGLE_CREDENTIALS_JSON: ${{ secrets.GOOGLE_CREDENTIALS_JSON }}
+        run: |
+          # Guarded in the shell rather than in `if:` — step-level `env` is not
+          # available to a step's own `if` expression.
+          if [ -z "${GOOGLE_CREDENTIALS_JSON}" ]; then
+            echo "No service-account key set; output will fall back to local CSV."
+            exit 0
+          fi
+          # Written outside the workspace so it cannot be committed or picked up
+          # by an artifact-upload step.
+          install -m 600 /dev/null "$RUNNER_TEMP/sa.json"
+          printf '%s' "$GOOGLE_CREDENTIALS_JSON" > "$RUNNER_TEMP/sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
+
+      - name: Run sync
+        env:
+          # Report URLs are bearer credentials — never echo these.
+          SELLERBOARD_URL_DASHBOARD_BY_DAY: ${{ secrets.SELLERBOARD_URL_DASHBOARD_BY_DAY }}
+          SELLERBOARD_URL_PRODUCT_DASHBOARD: ${{ secrets.SELLERBOARD_URL_PRODUCT_DASHBOARD }}
+          AMZREPORT_S3_BUCKET: ${{ vars.AMZREPORT_S3_BUCKET }}
+          AMZREPORT_S3_PREFIX: ${{ vars.AMZREPORT_S3_PREFIX }}
+          AMZREPORT_SPREADSHEET_ID: ${{ vars.AMZREPORT_SPREADSHEET_ID }}
+          AMZREPORT_SLACK_WEBHOOK: ${{ secrets.AMZREPORT_SLACK_WEBHOOK }}
+          AMZREPORT_HEARTBEAT_URL: ${{ secrets.AMZREPORT_HEARTBEAT_URL }}
+          SKIP_FETCH: ${{ inputs.skip_fetch }}
+        run: |
+          args=""
+          if [ "${SKIP_FETCH}" = "true" ]; then args="--skip-fetch"; fi
+          uv run amzreport run $args
+
+      # The pipeline sends its own alert with the detail. This is a backstop for
+      # the case where the process died before it could: an OOM, a cancelled
+      # runner, a dependency that would not install. A failed job does email the
+      # actor, but that reaches one person and only for a run that happened.
+      - name: Backstop alert
+        if: failure()
+        env:
+          SLACK_WEBHOOK: ${{ secrets.AMZREPORT_SLACK_WEBHOOK }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${SLACK_WEBHOOK}" ]; then
+            echo "No Slack webhook configured; nothing to notify."
+            exit 0
+          fi
+          payload=$(jq -nc --arg url "$RUN_URL" \
+            '{text: ("🚨 *Amazon reporting: the sync job itself failed.* " +
+                     "The pipeline did not get far enough to send its own alert. " +
+                     "<" + $url + "|See the Actions run>")}')
+          curl -fsS -X POST "$SLACK_WEBHOOK" \
+            -H 'Content-Type: application/json' \
+            --data-binary "$payload" \
+            || echo "backstop alert could not be delivered"

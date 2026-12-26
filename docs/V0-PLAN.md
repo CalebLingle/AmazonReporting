@@ -125,12 +125,24 @@ all of P2. Roughly an hour to file.
 
 ## P1 — the v0 build
 
-- Report registry (N links) with URLs in a secret store, rotatable without redeploy
-- Fetch → immutable raw CSV snapshot to S3, one per run, retained
-- Parse and **upsert keyed on date, latest-wins**
-- Google Sheets writer using `batchUpdate`
-- Scheduler, plus **failure alerting inside the 7-day budget**
-- Second and third reports: Product Dashboard (per-ASIN grain), Advertising Performance
+Built and running against fixtures; see the repo root and `README.md`. Only the column
+mappings in `config/reports.yaml` are still placeholder, pending P0 item 3.
+
+- [x] Report registry (N links) with URLs in a secret store, rotatable without redeploy
+      — `config/reports.yaml` + `config.py`, resolved from env by `url_env`
+- [x] Fetch → immutable raw CSV snapshot to S3, one per run, retained — `storage.py`
+      (`S3Store` uses `IfNoneMatch` so a retry cannot clobber a stored snapshot)
+- [x] Parse and **upsert keyed on date, latest-wins** — `merge.py`, stateless full replay
+- [x] Google Sheets writer — `sheets.py` (clear-then-one-`update`; a shorter run would
+      otherwise leave a stale tail)
+- [x] Scheduler, plus **failure alerting inside the 7-day budget** — `.github/workflows/`,
+      `health.py`, `alerts.py`. Three separate detection paths, because the three failure
+      modes fail differently; see the table in `README.md`. The one that needed design
+      thought: a run that *never happens* raises no error, so in-process alerting cannot
+      see it — hence snapshot-staleness checks and an external dead man's switch.
+- [ ] Second and third reports: Product Dashboard (per-ASIN grain), Advertising Performance
+      — `product_dashboard` is defined but `enabled: false`, as a worked example of a
+      two-column key at a different grain
 
 ## P2 — after v0 runs
 

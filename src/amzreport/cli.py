@@ -4,6 +4,7 @@
     amzreport check                  validate config + env, no network
     amzreport run                    fetch, merge, publish
     amzreport rebuild                merge + publish from stored snapshots only
+    amzreport health                 is anything stale or missing?
 """
 
 from __future__ import annotations
@@ -14,8 +15,10 @@ import os
 import sys
 from pathlib import Path
 
+from . import alerts
 from . import config as config_module
-from . import pipeline, sheets, storage
+from . import health as health_module
+from . import merge, pipeline, sheets, storage
 from .parse import read_headers
 
 
@@ -126,9 +129,47 @@ def cmd_run(args: argparse.Namespace) -> int:
         skip_fetch=args.skip_fetch,
         publish=not args.no_publish,
         strict=not args.lax,
+        alert=not args.no_alert,
     )
     print("\n" + pipeline.summarise(outcome))
+    print("\n" + outcome.health.summary())
     return 0 if outcome.ok else 1
+
+
+def cmd_health(args: argparse.Namespace) -> int:
+    """Assess health without fetching or publishing.
+
+    Intended for a *separate*, more frequent schedule than ``run``. It detects
+    the case ``run`` cannot report on: that ``run`` has stopped happening at all.
+    Exits 1 on warnings and 2 on anything critical, so a cron can act on it.
+    """
+    try:
+        registry = config_module.load(args.config)
+    except config_module.ConfigError as exc:
+        print(f"config error: {exc}", file=sys.stderr)
+        return 2
+
+    store = storage.from_env()
+    report_healths = []
+    for report in registry.enabled():
+        try:
+            rows = merge.rebuild(report, store, strict=False).rows
+        except Exception as exc:
+            logging.getLogger("amzreport").warning("%s: rebuild failed: %s", report.id, exc)
+            rows = []
+        report_healths.append(health_module.assess(report, store, rows))
+
+    overall = health_module.Health(report_healths)
+    print(overall.summary())
+
+    if args.alert and alerts.notify(overall, always=args.always_alert):
+        print("\nalert sent", file=sys.stderr)
+
+    if overall.severity == health_module.Severity.CRITICAL:
+        return 2
+    if overall.severity == health_module.Severity.WARNING:
+        return 1
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -155,13 +196,25 @@ def build_parser() -> argparse.ArgumentParser:
     run_cmd.add_argument("--no-publish", action="store_true", help="do everything except write output")
     run_cmd.add_argument("--lax", action="store_true",
                          help="tolerate declared columns missing from the CSV")
+    run_cmd.add_argument("--no-alert", action="store_true", help="do not send alerts or heartbeat")
     run_cmd.set_defaults(func=cmd_run)
 
     rebuild = sub.add_parser("rebuild", help="merge and publish from stored snapshots only")
     rebuild.add_argument("--report")
     rebuild.add_argument("--no-publish", action="store_true")
     rebuild.add_argument("--lax", action="store_true")
+    rebuild.add_argument("--no-alert", action="store_true")
     rebuild.set_defaults(func=cmd_run, skip_fetch=True)
+
+    health = sub.add_parser(
+        "health",
+        help="assess staleness and date gaps without fetching (exit 1 warn / 2 critical)",
+    )
+    health.add_argument("--no-alert", dest="alert", action="store_false",
+                        help="print only, send nothing")
+    health.add_argument("--always-alert", action="store_true",
+                        help="send even when healthy, for a scheduled digest")
+    health.set_defaults(func=cmd_health, alert=True)
 
     return parser
 

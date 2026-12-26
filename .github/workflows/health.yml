@@ -1,0 +1,64 @@
+name: Health check
+
+# Detects the failure the sync job cannot report on: that the sync job has
+# STOPPED RUNNING. A failed run alerts itself; a run that never happens —
+# disabled workflow, deleted cron, suspended Actions, expired secret — produces
+# no error and no alert, and simply stops delivering data. Given the 7-day
+# recovery window that is the most expensive failure available here.
+#
+# REQUIRES A PERSISTENT SNAPSHOT STORE (S3). A GitHub runner's filesystem is
+# discarded after every job, so with the local-disk fallback this check sees no
+# snapshots and reports "never fetched" on every run. Leave this workflow
+# disabled until AMZREPORT_S3_BUCKET is set.
+#
+# Note this check shares a fate with the job it watches: if Actions itself is
+# down or billing has lapsed, neither runs and neither alerts. That residual
+# blind spot is what AMZREPORT_HEARTBEAT_URL covers — an external dead man's
+# switch that alerts when our pings stop. See src/amzreport/alerts.py.
+
+on:
+  schedule:
+    # Twice daily, offset from the sync job so a late sync is not misread as a
+    # missed one.
+    - cron: "0 7,19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - run: uv sync --all-extras
+
+      - name: Configure AWS credentials
+        if: vars.AWS_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Assess
+        env:
+          AMZREPORT_S3_BUCKET: ${{ vars.AMZREPORT_S3_BUCKET }}
+          AMZREPORT_S3_PREFIX: ${{ vars.AMZREPORT_S3_PREFIX }}
+          AMZREPORT_SLACK_WEBHOOK: ${{ secrets.AMZREPORT_SLACK_WEBHOOK }}
+        run: |
+          if [ -z "${AMZREPORT_S3_BUCKET}" ]; then
+            echo "::warning::No persistent snapshot store configured — a runner's"
+            echo "::warning::disk does not survive the job, so this check cannot"
+            echo "::warning::see past snapshots. Skipping."
+            exit 0
+          fi
+          # Exits 1 on warnings and 2 on anything critical. Both fail the job,
+          # which is wanted: a red cron is itself a signal.
+          uv run amzreport health
