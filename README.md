@@ -30,12 +30,22 @@ amzreport inspect ~/Downloads/sample.csv --report dashboard_by_day
 
 # 2. Fix the `source:` values it reports as MISS in config/reports.yaml
 
-# 3. Confirm
+# 3. Confirm, then store it and run the transform over it
 amzreport inspect ~/Downloads/sample.csv --report dashboard_by_day
+amzreport import  ~/Downloads/sample.csv --report dashboard_by_day
+amzreport rebuild --report dashboard_by_day
 ```
 
 `inspect` prints every CSV header, marks each declared column `ok` or `MISS`, and
 lists headers present in the file but not yet mapped.
+
+`import` stores a hand-downloaded CSV as a snapshot. Use it rather than copying the
+file in by hand: snapshots are ordered by a timestamp parsed from the filename, so a
+mistyped name is either rejected or silently sorted into the wrong position. It also
+parses before storing, keeping a sign-in page or an unmapped CSV out of the store
+entirely. `--dry-run` parses and reports without storing. `--stamp` overrides the
+timestamp, which is what a backfill needs — a one-off export covering dates that have
+already rolled out of the window.
 
 ## Running
 

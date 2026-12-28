@@ -2,6 +2,7 @@
 
     amzreport inspect <sample.csv>   print CSV headers (start here)
     amzreport check                  validate config + env, no network
+    amzreport import <file.csv>      store a hand-downloaded CSV as a snapshot
     amzreport run                    fetch, merge, publish
     amzreport rebuild                merge + publish from stored snapshots only
     amzreport health                 is anything stale or missing?
@@ -19,7 +20,7 @@ from . import alerts
 from . import config as config_module
 from . import health as health_module
 from . import merge, pipeline, sheets, storage
-from .parse import read_headers
+from .parse import parse, read_headers
 
 
 def _log(verbose: bool) -> None:
@@ -114,6 +115,56 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_import(args: argparse.Namespace) -> int:
+    """Store a manually downloaded CSV as a snapshot.
+
+    Exists so the snapshot filename is never typed by hand: the store orders
+    snapshots by a timestamp parsed out of that name, so a mistyped one is
+    either rejected or, worse, silently sorted into the wrong position. This
+    also parses before storing, which keeps a sign-in page or a CSV with
+    unmapped columns out of the store in the first place.
+
+    The route for a backfill — a one-off export covering dates that have rolled
+    out of the rolling window — as well as for testing the first real export.
+    """
+    try:
+        report = config_module.load(args.config).get(args.report)
+    except config_module.ConfigError as exc:
+        print(f"config error: {exc}", file=sys.stderr)
+        return 2
+
+    data = Path(args.csv).read_bytes()
+
+    try:
+        result = parse(data, report, strict=not args.lax)
+    except Exception as exc:
+        print(f"refusing to store: {exc}", file=sys.stderr)
+        print(f"\nRun: amzreport inspect {args.csv} --report {report.id}", file=sys.stderr)
+        return 1
+
+    if not result.rows:
+        print("refusing to store: parsed zero rows", file=sys.stderr)
+        return 1
+
+    print(f"parsed {len(result.rows)} row(s)")
+    if "date" in report.column_map:
+        dates = sorted(r["date"] for r in result.rows if r.get("date"))
+        if dates:
+            print(f"covering {dates[0]} .. {dates[-1]}")
+    for note in result.skipped:
+        print(f"  skipped: {note}")
+
+    if args.dry_run:
+        print("\n--dry-run: nothing stored")
+        return 0
+
+    stamp = args.stamp or storage.new_stamp()
+    ident = storage.from_env().put(report.id, stamp, data)
+    print(f"\nstored as {ident}")
+    print(f"Next: amzreport rebuild --report {report.id}")
+    return 0
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     try:
         registry = config_module.load(args.config)
@@ -188,6 +239,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = sub.add_parser("check", help="validate config and environment")
     check.set_defaults(func=cmd_check)
+
+    imp = sub.add_parser(
+        "import",
+        help="store a hand-downloaded CSV as a snapshot (parses it first)",
+    )
+    imp.add_argument("csv")
+    imp.add_argument("--report", required=True)
+    imp.add_argument("--dry-run", action="store_true", help="parse and report, store nothing")
+    imp.add_argument("--lax", action="store_true",
+                     help="tolerate declared columns missing from the CSV")
+    imp.add_argument("--stamp",
+                     help="override the snapshot timestamp (YYYYmmddTHHMMSSZ); "
+                          "use for a backfill that should sort before current snapshots")
+    imp.set_defaults(func=cmd_import)
 
     run_cmd = sub.add_parser("run", help="fetch, merge and publish")
     run_cmd.add_argument("--report", help="run only this report")
