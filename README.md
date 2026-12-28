@@ -4,6 +4,7 @@ Pulls Sellerboard reports and publishes them into a Google Sheet, replacing the
 manual export-and-paste that currently maintains an agency account-management
 workbook.
 
+- [docs/RUNBOOK-FIRST-EXPORT.md](docs/RUNBOOK-FIRST-EXPORT.md) — **start here**: testing the report URL and the first real CSV
 - [docs/V0-PLAN.md](docs/V0-PLAN.md) — plan of record, P0–P2
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — data model, compliance analysis (phasing superseded)
 - [docs/P3-CLIENT-APP.md](docs/P3-CLIENT-APP.md) — the report-builder app, post-SP-API
